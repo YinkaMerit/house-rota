@@ -428,6 +428,12 @@ const DEJI_REDUCTION = 12500; // £125
 const ADJUST = { Deji: -DEJI_REDUCTION };
 PEOPLE.filter(p=>p.name!=="Deji").forEach(p=>{ ADJUST[p.name] = DEJI_REDUCTION / 4; });
 
+// Mum only covers the council tax. Whatever else she would otherwise pay
+// is split equally between these three. Any other bill that leaves her
+// account (internet) is paid back to her.
+const MUM_COVERS = "Council tax";
+const MUM_COVERED_BY = ["Yinka", "Deji", "Femi"];
+
 function gbp(p){ return "£" + (Math.abs(p)/100).toLocaleString('en-GB',{minimumFractionDigits:2, maximumFractionDigits:2}); }
 
 // Split in pence using largest-remainder so shares add up to the exact total.
@@ -439,12 +445,26 @@ function computeShares(){
   let left = total - floors.reduce((a,b)=>a+b,0);
   raw.map((r,i)=>({i, rem:r-floors[i]})).sort((a,b)=>b.rem-a.rem)
      .slice(0,left).forEach(o=>floors[o.i]++);
-  return PEOPLE.map((p,i)=>{
+  const out = PEOPLE.map((p,i)=>{
     const share = floors[i];
     const direct = BILLS.filter(b=>b.paidBy===p.name).reduce((s,b)=>s+b.amount,0);
     const adj = ADJUST[p.name] || 0;
-    return { ...p, share, direct, adj, net: share-direct+adj };
+    return { ...p, share, direct, adj, extra: 0, net: share-direct+adj };
   });
+  // Move the rest of Mum's share onto the three covering it, to the exact penny.
+  const mum = out.find(s=>s.name==="Mum");
+  const helpers = out.filter(s=>MUM_COVERED_BY.includes(s.name));
+  const mumCovers = BILLS.filter(b=>b.name===MUM_COVERS).reduce((t,b)=>t+b.amount,0);
+  const shortfall = Math.max(0, Math.round(mum.share + mum.adj - mumCovers));
+  const base = Math.floor(shortfall / helpers.length);
+  let spare = shortfall - base * helpers.length;
+  mum.extra = -shortfall;
+  mum.net -= shortfall;
+  helpers.forEach(s=>{
+    s.extra = base + (spare-- > 0 ? 1 : 0);
+    s.net += s.extra;
+  });
+  return out;
 }
 
 function monthKey(){
@@ -468,12 +488,16 @@ function calcHtml(shares, total){
   const wSum = PEOPLE.reduce((s,p)=>s+p.weight,0);
   const unit = total / wSum;
   const sign = v => v < 0 ? `− ${gbp(v)}` : `+ ${gbp(v)}`;
+  const mumGap = -(shares.find(s=>s.name==="Mum").extra);
+  const coverNames = MUM_COVERED_BY.slice(0,-1).join(', ') + ' and ' + MUM_COVERED_BY.slice(-1);
   const rows = shares.map(s=>`
     <div class="calc-person">
       <div class="calc-name">${s.name} <span class="calc-ratio">ratio ${s.weight}</span></div>
       <div class="calc-line"><span>${s.weight} × ${gbp(unit)}</span><span>${gbp(s.share)}</span></div>
       ${s.direct ? `<div class="calc-line"><span>Bills paid directly</span><span>− ${gbp(s.direct)}</span></div>` : ''}
       <div class="calc-line"><span>${s.name==="Deji" ? "Deji's reduction" : "Share of Deji's £125 (÷4)"}</span><span>${sign(s.adj)}</span></div>
+      ${s.extra > 0 ? `<div class="calc-line"><span>Share of Mum's ${gbp(mumGap)} (÷${MUM_COVERED_BY.length})</span><span>${sign(s.extra)}</span></div>` : ''}
+      ${s.extra < 0 ? `<div class="calc-line"><span>Covered by ${coverNames}</span><span>${sign(s.extra)}</span></div>` : ''}
       <div class="calc-line calc-total"><span>${s.net < 0 ? "Receives" : "Pays"}</span><span>${gbp(s.net)}</span></div>
     </div>`).join('');
   return `
@@ -483,6 +507,7 @@ function calcHtml(shares, total){
         Ratios add up to ${+wSum.toFixed(3)} (one per person), so 1.0 is an equal fifth:
         ${gbp(total)} ÷ ${+wSum.toFixed(3)} = <b>${gbp(unit)}</b>. Above 1.0 pays more than an equal split, below pays less.
         Deji's £125 reduction is then covered equally by the other four.
+        Mum now pays the council tax only, so the other ${gbp(mumGap)} of her share is split equally between ${coverNames}.
       </div>
       ${rows}
     </details>`;
@@ -507,6 +532,11 @@ function billsHtml(){
     let sub = `Share ${gbp(s.share)}`;
     if(s.direct > 0) sub += ` − ${gbp(s.direct)} bills`;
     if(s.adj) sub += s.adj < 0 ? ` − ${gbp(s.adj)} reduction` : ` + ${gbp(s.adj)} towards Deji's reduction`;
+    if(s.extra > 0) sub += ` + ${gbp(s.extra)} towards Mum's share`;
+    if(s.name === "Mum"){
+      sub = `Covers the council tax only`;
+      if(receives) sub += `, gets ${gbp(s.net)} back for the other bills she pays`;
+    }
     return `<button class="job-row ${isDone ? 'is-done' : ''}" onclick="togglePaid('${s.name}')">
       <span class="check">${isDone ? '✓' : ''}</span>
       <span class="job-text" style="flex:1">
