@@ -413,7 +413,7 @@ const BILLS = [
   { name: "Water",            amount: 25804,  paidBy: "Femi" }, // £93 + £165.04
   { name: "Gas & electric",   amount: 35000,  paidBy: "Femi" },
   { name: "Council tax",      amount: 20400,  paidBy: "Mum"  },
-  { name: "Internet",         amount: 4300,   paidBy: null   }
+  { name: "Internet",         amount: 4300,   paidBy: "Mum"  }
 ];
 const PEOPLE = [
   { name: "Yinka", weight: 1.379 },
@@ -429,7 +429,9 @@ const ADJUST = { Deji: -DEJI_REDUCTION };
 PEOPLE.filter(p=>p.name!=="Deji").forEach(p=>{ ADJUST[p.name] = DEJI_REDUCTION / 4; });
 
 // Mum only covers the council tax. Whatever else she would otherwise pay
-// is split equally between these three.
+// is split equally between these three. Any other bill that leaves her
+// account (internet) is paid back to her.
+const MUM_COVERS = "Council tax";
 const MUM_COVERED_BY = ["Yinka", "Deji", "Femi"];
 
 function gbp(p){ return "£" + (Math.abs(p)/100).toLocaleString('en-GB',{minimumFractionDigits:2, maximumFractionDigits:2}); }
@@ -452,7 +454,8 @@ function computeShares(){
   // Move the rest of Mum's share onto the three covering it, to the exact penny.
   const mum = out.find(s=>s.name==="Mum");
   const helpers = out.filter(s=>MUM_COVERED_BY.includes(s.name));
-  const shortfall = Math.max(0, Math.round(mum.net));
+  const mumCovers = BILLS.filter(b=>b.name===MUM_COVERS).reduce((t,b)=>t+b.amount,0);
+  const shortfall = Math.max(0, Math.round(mum.share + mum.adj - mumCovers));
   const base = Math.floor(shortfall / helpers.length);
   let spare = shortfall - base * helpers.length;
   mum.extra = -shortfall;
@@ -495,7 +498,7 @@ function calcHtml(shares, total){
       <div class="calc-line"><span>${s.name==="Deji" ? "Deji's reduction" : "Share of Deji's £125 (÷4)"}</span><span>${sign(s.adj)}</span></div>
       ${s.extra > 0 ? `<div class="calc-line"><span>Share of Mum's ${gbp(mumGap)} (÷${MUM_COVERED_BY.length})</span><span>${sign(s.extra)}</span></div>` : ''}
       ${s.extra < 0 ? `<div class="calc-line"><span>Covered by ${coverNames}</span><span>${sign(s.extra)}</span></div>` : ''}
-      <div class="calc-line calc-total"><span>${s.name==="Mum" ? "Pays on top of council tax" : s.net < 0 ? "Receives" : "Pays"}</span><span>${gbp(s.net)}</span></div>
+      <div class="calc-line calc-total"><span>${s.net < 0 ? "Receives" : "Pays"}</span><span>${gbp(s.net)}</span></div>
     </div>`).join('');
   return `
     <details class="calc">
@@ -525,14 +528,14 @@ function billsHtml(){
   const personRows = shares.map(s=>{
     const isDone = !!paid[s.name];
     const receives = s.net < 0;
-    let action = receives ? `Receives ${gbp(s.net)}` : `Pays ${gbp(s.net)}`;
+    const action = receives ? `Receives ${gbp(s.net)}` : `Pays ${gbp(s.net)}`;
     let sub = `Share ${gbp(s.share)}`;
     if(s.direct > 0) sub += ` − ${gbp(s.direct)} bills`;
     if(s.adj) sub += s.adj < 0 ? ` − ${gbp(s.adj)} reduction` : ` + ${gbp(s.adj)} towards Deji's reduction`;
     if(s.extra > 0) sub += ` + ${gbp(s.extra)} towards Mum's share`;
     if(s.name === "Mum"){
-      action = `Council tax ${gbp(s.direct)}`;
-      sub = `Covers the council tax only. The other ${gbp(s.extra)} of her share is split between ${MUM_COVERED_BY.join(', ')}`;
+      sub = `Covers the council tax only`;
+      if(receives) sub += `, gets ${gbp(s.net)} back for the other bills she pays`;
     }
     return `<button class="job-row ${isDone ? 'is-done' : ''}" onclick="togglePaid('${s.name}')">
       <span class="check">${isDone ? '✓' : ''}</span>
@@ -559,7 +562,7 @@ function billsHtml(){
           </div>
         </div>
         <div class="jobs">${personRows}</div>
-        <div class="empty-log" style="margin-top:10px">Net payments go to the pot for rent and internet. Ticks reset each month.</div>
+        <div class="empty-log" style="margin-top:10px">Net payments go to the rent pot. Ticks reset each month.</div>
         ${calcHtml(shares, total)}
       </div>
     </div>`;
